@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, copyFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -182,4 +182,24 @@ test("check reads version.json from the index, falling back to the working tree"
   write(root, `${DIR}/version.json`, JSON.stringify({ version: "9.9.9" }));
   const r = check(root);
   assert.equal(r.code, 2, r.out);
+});
+
+test("CLI runs check in process and skips unrelated changes without the audit module", () => {
+  const root = makeRepo();
+  const cli = path.join(root, "bin", "cli.mjs");
+  const gate = path.join(root, "lib", "check.mjs");
+  mkdirSync(path.dirname(cli));
+  mkdirSync(path.dirname(gate));
+  copyFileSync(CLI, cli);
+  copyFileSync(path.resolve(path.dirname(CLI), "../lib/check.mjs"), gate);
+  const run = () => spawnSync(process.execPath, [cli, "check"], { cwd: root, encoding: "utf8" });
+  const skipped = run();
+  assert.equal(skipped.status, 0, skipped.stderr);
+  assert.match(skipped.stdout, /skipping/);
+
+  writeFileSync(gate, 'console.log(process.pid); throw new Error("probe failure");');
+  const failed = run();
+  assert.equal(failed.status, 1);
+  assert.equal(Number(failed.stdout), failed.pid);
+  assert.match(failed.stderr, /probe failure/);
 });
